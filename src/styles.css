@@ -153,14 +153,29 @@ button:disabled {
   cursor: not-allowed;
 }
 
-.ascii-output {
-  padding: 1rem;
+.ascii-preview {
+  padding: 0;
   border-radius: 4px;
-  font-family: 'Menlo', 'Consolas', 'Courier New', monospace;
-  white-space: pre;
   overflow: auto;
   margin: 0;
-  max-height: 70vh;
+  max-height: 75vh;
+  display: flex;
+  justify-content: center;
+}
+
+.ascii-preview img {
+  display: block;
+  image-rendering: crisp-edges;
+  max-width: 100%;
+  height: auto;
+}
+
+.original {
+  display: block;
+  max-width: 240px;
+  max-height: 240px;
+  border-radius: 4px;
+  border: 1px solid #333;
 }
 
 .empty {

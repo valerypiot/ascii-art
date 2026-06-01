@@ -12,6 +12,57 @@ const PRESETS: Preset[] = [
   { name: 'Dots', chars: '●◉○∘· ' },
 ];
 
+function sampleLuma(img: HTMLImageElement): Uint8ClampedArray {
+  const w = Math.min(200, img.width);
+  const h = Math.max(1, Math.round((img.height / img.width) * w));
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+  ctx.drawImage(img, 0, 0, w, h);
+  const d = ctx.getImageData(0, 0, w, h).data;
+  const out = new Uint8ClampedArray(w * h);
+  for (let i = 0, j = 0; i < d.length; i += 4, j++) {
+    out[j] = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+  }
+  return out;
+}
+
+function autoLevels(luma: Uint8ClampedArray): { contrast: number; brightness: number } {
+  const hist = new Uint32Array(256);
+  for (let i = 0; i < luma.length; i++) hist[luma[i]]++;
+  const total = luma.length;
+  const lowCut = total * 0.02;
+  const highCut = total * 0.98;
+  let acc = 0;
+  let lo = 0;
+  let hi = 255;
+  for (let i = 0; i < 256; i++) {
+    acc += hist[i];
+    if (acc >= lowCut) {
+      lo = i;
+      break;
+    }
+  }
+  acc = 0;
+  for (let i = 0; i < 256; i++) {
+    acc += hist[i];
+    if (acc >= highCut) {
+      hi = i;
+      break;
+    }
+  }
+  const p2 = lo / 255;
+  const p98 = hi / 255;
+  const span = Math.max(0.05, p98 - p2);
+  const contrast = Math.min(3, Math.max(0.2, 1 / span));
+  const brightness = -0.5 - (p2 - 0.5) * contrast;
+  return {
+    contrast: Math.round(contrast * 100) / 100,
+    brightness: Math.max(-0.5, Math.min(0.5, Math.round(brightness * 100) / 100)),
+  };
+}
+
 function imageToAscii(
   img: HTMLImageElement,
   width: number,
@@ -37,10 +88,7 @@ function imageToAscii(
     let line = '';
     for (let x = 0; x < width; x++) {
       const i = (y * width + x) * 4;
-      const r = data[i];
-      const g = data[i + 1];
-      const b = data[i + 2];
-      let v = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      let v = (0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]) / 255;
       v = (v - 0.5) * contrast + 0.5 + brightnessAdj;
       if (v < 0) v = 0;
       else if (v > 1) v = 1;
@@ -52,12 +100,14 @@ function imageToAscii(
   return lines;
 }
 
-function buildSvg(
-  lines: string[],
-  fontSize: number,
-  fg: string,
-  bg: string,
-): string {
+function escapeXml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function buildSvg(lines: string[], fontSize: number, fg: string, bg: string): string {
   const cellW = fontSize * 0.6;
   const cellH = fontSize;
   const cols = Math.max(...lines.map((l) => [...l].length), 0);
@@ -65,25 +115,21 @@ function buildSvg(
   const w = Math.ceil(cols * cellW);
   const h = Math.ceil(rows * cellH);
 
-  const escape = (s: string) =>
-    s
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
-
-  const textLines = lines
-    .map(
-      (line, i) =>
-        `<text x="0" y="${(i + 0.85) * cellH}">${escape(line)}</text>`,
-    )
-    .join('\n');
+  let body = '';
+  for (let y = 0; y < lines.length; y++) {
+    const chars = [...lines[y]];
+    const yPos = (y + 0.82) * cellH;
+    for (let x = 0; x < chars.length; x++) {
+      const ch = chars[x];
+      if (ch === ' ') continue;
+      body += `<text x="${(x + 0.5) * cellW}" y="${yPos}" text-anchor="middle">${escapeXml(ch)}</text>`;
+    }
+  }
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" shape-rendering="geometricPrecision" text-rendering="geometricPrecision">
-  <rect width="100%" height="100%" fill="${bg}"/>
-  <g font-family="Menlo, Consolas, 'Courier New', monospace" font-size="${fontSize}" fill="${fg}" xml:space="preserve" style="white-space:pre">
-    ${textLines}
-  </g>
+<rect width="100%" height="100%" fill="${bg}"/>
+<g font-family="Menlo, Consolas, 'Courier New', monospace" font-size="${fontSize}" fill="${fg}">${body}</g>
 </svg>`;
 }
 
@@ -105,7 +151,13 @@ export default function App() {
   useEffect(() => {
     if (!imgSrc) return;
     const i = new Image();
-    i.onload = () => setImg(i);
+    i.onload = () => {
+      const luma = sampleLuma(i);
+      const auto = autoLevels(luma);
+      setContrast(auto.contrast);
+      setBrightnessAdj(auto.brightness);
+      setImg(i);
+    };
     i.src = imgSrc;
   }, [imgSrc]);
 
@@ -117,6 +169,14 @@ export default function App() {
   }, [img, width, chars, invert, contrast, brightnessAdj]);
 
   const ascii = useMemo(() => lines.join('\n'), [lines]);
+  const svg = useMemo(
+    () => (lines.length ? buildSvg(lines, fontSize, fg, bg) : ''),
+    [lines, fontSize, fg, bg],
+  );
+  const svgDataUri = useMemo(
+    () => (svg ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}` : ''),
+    [svg],
+  );
 
   function handleFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -133,7 +193,6 @@ export default function App() {
   }
 
   function downloadSvg() {
-    const svg = buildSvg(lines, fontSize, fg, bg);
     const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -141,6 +200,13 @@ export default function App() {
     a.download = 'ascii-art.svg';
     a.click();
     URL.revokeObjectURL(url);
+  }
+
+  function autoTune() {
+    if (!img) return;
+    const auto = autoLevels(sampleLuma(img));
+    setContrast(auto.contrast);
+    setBrightnessAdj(auto.brightness);
   }
 
   return (
@@ -243,16 +309,6 @@ export default function App() {
               onChange={(e) => setBrightnessAdj(Number(e.target.value))}
             />
           </label>
-          <button
-            type="button"
-            className="reset-btn"
-            onClick={() => {
-              setContrast(1);
-              setBrightnessAdj(0);
-            }}
-          >
-            Kontrast/Helligkeit zurücksetzen
-          </button>
           <label>
             Vordergrund
             <input type="color" value={fg} onChange={(e) => setFg(e.target.value)} />
@@ -261,30 +317,32 @@ export default function App() {
             Hintergrund
             <input type="color" value={bg} onChange={(e) => setBg(e.target.value)} />
           </label>
+          <button type="button" className="reset-btn" onClick={autoTune} disabled={!img}>
+            Auto-Kontrast
+          </button>
         </div>
       </section>
+
+      {imgSrc && (
+        <section className="panel">
+          <h2>Original</h2>
+          <img src={imgSrc} alt="Original" className="original" />
+        </section>
+      )}
 
       <section className="panel">
         <div className="actions">
           <button onClick={copyText} disabled={!ascii}>
             {copied ? 'Kopiert!' : 'Text kopieren'}
           </button>
-          <button onClick={downloadSvg} disabled={!ascii}>
+          <button onClick={downloadSvg} disabled={!svg}>
             SVG herunterladen
           </button>
         </div>
-        {ascii ? (
-          <pre
-            className="ascii-output"
-            style={{
-              background: bg,
-              color: fg,
-              fontSize: `${fontSize}px`,
-              lineHeight: `${fontSize}px`,
-            }}
-          >
-            {ascii}
-          </pre>
+        {svgDataUri ? (
+          <div className="ascii-preview" style={{ background: bg }}>
+            <img src={svgDataUri} alt="ASCII Art" />
+          </div>
         ) : (
           <div className="empty">Bild auswählen, um ASCII Art zu erzeugen</div>
         )}
