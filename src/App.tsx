@@ -17,6 +17,8 @@ function imageToAscii(
   width: number,
   chars: string,
   invert: boolean,
+  contrast: number,
+  brightnessAdj: number,
 ): string[] {
   const aspectRatio = img.height / img.width;
   const height = Math.max(1, Math.round(width * aspectRatio * 0.5));
@@ -28,7 +30,8 @@ function imageToAscii(
   ctx.drawImage(img, 0, 0, width, height);
 
   const data = ctx.getImageData(0, 0, width, height).data;
-  const ramp = invert ? chars : chars.split('').reverse().join('');
+  const rampArr = invert ? [...chars] : [...chars].reverse();
+  const last = rampArr.length - 1;
   const lines: string[] = [];
   for (let y = 0; y < height; y++) {
     let line = '';
@@ -37,12 +40,12 @@ function imageToAscii(
       const r = data[i];
       const g = data[i + 1];
       const b = data[i + 2];
-      const brightness = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-      const idx = Math.min(
-        ramp.length - 1,
-        Math.max(0, Math.floor(brightness * (ramp.length - 1))),
-      );
-      line += ramp[idx];
+      let v = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      v = (v - 0.5) * contrast + 0.5 + brightnessAdj;
+      if (v < 0) v = 0;
+      else if (v > 1) v = 1;
+      const idx = Math.min(last, Math.max(0, Math.floor(v * (last + 0.9999))));
+      line += rampArr[idx];
     }
     lines.push(line);
   }
@@ -92,6 +95,8 @@ export default function App() {
   const [customChars, setCustomChars] = useState('');
   const [useCustom, setUseCustom] = useState(false);
   const [invert, setInvert] = useState(false);
+  const [contrast, setContrast] = useState(1);
+  const [brightnessAdj, setBrightnessAdj] = useState(0);
   const [fontSize, setFontSize] = useState(10);
   const [fg, setFg] = useState('#00ff88');
   const [bg, setBg] = useState('#000000');
@@ -108,8 +113,8 @@ export default function App() {
 
   const lines = useMemo(() => {
     if (!img) return [];
-    return imageToAscii(img, width, chars, invert);
-  }, [img, width, chars, invert]);
+    return imageToAscii(img, width, chars, invert, contrast, brightnessAdj);
+  }, [img, width, chars, invert, contrast, brightnessAdj]);
 
   const ascii = useMemo(() => lines.join('\n'), [lines]);
 
@@ -182,9 +187,13 @@ export default function App() {
           <input
             type="checkbox"
             checked={invert}
-            onChange={(e) => setInvert(e.target.checked)}
+            onChange={(e) => {
+              setInvert(e.target.checked);
+              setFg(bg);
+              setBg(fg);
+            }}
           />
-          Invertieren
+          Invertieren (tauscht Helligkeit & Farben)
         </label>
       </section>
 
@@ -211,6 +220,39 @@ export default function App() {
               onChange={(e) => setFontSize(Number(e.target.value))}
             />
           </label>
+          <label>
+            Kontrast: {contrast.toFixed(2)}
+            <input
+              type="range"
+              min={0.2}
+              max={3}
+              step={0.05}
+              value={contrast}
+              onChange={(e) => setContrast(Number(e.target.value))}
+            />
+          </label>
+          <label>
+            Helligkeit: {brightnessAdj >= 0 ? '+' : ''}
+            {brightnessAdj.toFixed(2)}
+            <input
+              type="range"
+              min={-0.5}
+              max={0.5}
+              step={0.02}
+              value={brightnessAdj}
+              onChange={(e) => setBrightnessAdj(Number(e.target.value))}
+            />
+          </label>
+          <button
+            type="button"
+            className="reset-btn"
+            onClick={() => {
+              setContrast(1);
+              setBrightnessAdj(0);
+            }}
+          >
+            Kontrast/Helligkeit zurücksetzen
+          </button>
           <label>
             Vordergrund
             <input type="color" value={fg} onChange={(e) => setFg(e.target.value)} />
