@@ -1,3 +1,14 @@
-# ASCII and Unicode Art Generator
+# Valéry Piot — Portfolio
 
-Simply upload your image and chose your symboles that you want to represent and then chose color and finetune your final image. Downloadable in different formats .jpeg, .png, .svg or copy the text.
+Personal portfolio website for Valéry Piot, built with Vite, React and TypeScript following an Apple-inspired design system (see `Design.md` tokens: Frost canvas, Carbon ink, pill buttons, hairline borders, scroll-reveal animations).
+
+## Development
+
+```sh
+npm install
+npm run dev      # local dev server
+npm run build    # type-check and production build into dist/
+npm run preview  # serve the production build locally
+```
+
+Pushes to `main` or `claude/**` branches deploy automatically to GitHub Pages via `.github/workflows/deploy.yml`.
